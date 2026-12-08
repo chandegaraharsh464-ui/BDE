@@ -345,16 +345,15 @@ function mapImportedBusiness(sourceRow) {
     ].filter(Boolean).join("\n"),
     category,
     contactPerson: get("contactperson", "owner", "contactname", "manager", "personname"),
-    phone: get("phone", "phonenumber", "mobile", "mobilenumber", "contact", "contactnumber", "whatsapp", "whatsappnumber", "telephone"),
+    phone: get("phone", "phonenumber", "mobile", "mobilenumber", "contact", "contactnumber", "contactnumber", "whatsapp", "whatsappnumber", "telephone"),
     address: get("address", "fulladdress", "location", "businessaddress", "completeaddress", "streetaddress"),
-    area: get("area", "locality", "neighborhood", "suburb", "zone", "arealocality", "locationarea"),
-    city: get("city", "town", "district"),
+
     latitude: get("latitude", "lat"),
     longitude: get("longitude", "lng", "long", "lon"),
     priority: get("priority") || "Normal",
     status: get("status", "visitstatus") || "Not Visited",
     followupDate: get("followupdate", "followup", "nextfollowup", "nextfollowupdate"),
-    notes: get("notes", "remarks", "comments", "description")
+
   };
 }
 
