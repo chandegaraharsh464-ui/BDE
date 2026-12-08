@@ -210,11 +210,13 @@ async function importBusinessFile(file) {
       throw new Error("Excel reader did not load. Check your internet connection, refresh, or save the spreadsheet as CSV.");
     }
     const workbook = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
-    const firstSheet = workbook.SheetNames[0];
-    if (!firstSheet) throw new Error("The Excel workbook has no worksheets.");
-    rows = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheet], {
-      defval: "", raw: false, blankrows: false
-    }).map(normalizeImportedRow);
+    if (!workbook.SheetNames.length) throw new Error("The Excel workbook has no worksheets.");
+    workbook.SheetNames.forEach(sheetName => {
+      const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+        header: 1, defval: "", raw: false, blankrows: false
+      });
+      rows.push(...matrixToObjects(matrix, sheetName));
+    });
   } else {
     throw new Error("Unsupported file type. Choose CSV, TSV, TXT, XLS, XLSX or XLSM. PDF and images are not spreadsheet files.");
   }
@@ -271,12 +273,36 @@ function parseDelimitedText(text, extension = "csv") {
   if (row.some(cell => String(cell).trim() !== "")) matrix.push(row);
   if (matrix.length < 2) return [];
 
-  const headers = matrix[0].map(normalizeHeader);
-  return matrix.slice(1).map(values => {
-    const object = {};
-    headers.forEach((header, index) => { if (header) object[header] = values[index] ?? ""; });
-    return object;
-  });
+  return matrixToObjects(matrix, "");
+}
+
+
+/* Detect header rows below workbook title and description rows */
+function matrixToObjects(matrix, sheetName = "") {
+  if (!Array.isArray(matrix) || !matrix.length) return [];
+  const nameKeys = ["name", "businessname", "salonname", "clinicname", "outletname", "companyname"];
+  let headerIndex = -1;
+  for (let i = 0; i < Math.min(matrix.length, 20); i++) {
+    const cells = (matrix[i] || []).map(normalizeHeader);
+    if (cells.some(key => nameKeys.includes(key)) &&
+        cells.some(key => ["address", "fulladdress", "location", "businessaddress"].includes(key))) {
+      headerIndex = i;
+      break;
+    }
+  }
+  if (headerIndex < 0) return [];
+  const headers = matrix[headerIndex].map(normalizeHeader);
+  const sheetCategory = /spa/i.test(sheetName) ? "Spa" :
+    /clinic|aesthetic|skin/i.test(sheetName) ? "Clinic" :
+    /salon/i.test(sheetName) ? "Salon" : "";
+  return matrix.slice(headerIndex + 1)
+    .filter(values => (values || []).some(value => String(value ?? "").trim()))
+    .map(values => {
+      const row = {};
+      headers.forEach((header, index) => { if (header) row[header] = values[index] ?? ""; });
+      if (sheetCategory) row.category = sheetCategory;
+      return row;
+    });
 }
 
 function normalizeImportedRow(row) {
@@ -308,6 +334,15 @@ function mapImportedBusiness(sourceRow) {
 
   return {
     name: get("businessname", "name", "salonname", "clinicname", "outletname", "companyname", "shopname", "brandname"),
+    area: get("area", "locality", "neighborhood", "suburb", "zone") || (get("name").includes(",") ? get("name").split(",").slice(1).join(",").trim() : ""),
+    city: get("city", "town", "district") || "Mumbai",
+    notes: [
+      get("notes", "remarks", "comments", "description"),
+      get("googlerating", "rating") ? "Google rating: " + get("googlerating", "rating") : "",
+      get("reviews", "reviewcount") ? "Reviews: " + get("reviews", "reviewcount") : "",
+      get("hours", "openinghours", "workinghours") ? "Hours: " + get("hours", "openinghours", "workinghours") : "",
+      get("googlemapslink", "mapslink", "googlemaps", "mapurl") ? "Google Maps: " + get("googlemapslink", "mapslink", "googlemaps", "mapurl") : ""
+    ].filter(Boolean).join("\n"),
     category,
     contactPerson: get("contactperson", "owner", "contactname", "manager", "personname"),
     phone: get("phone", "phonenumber", "mobile", "mobilenumber", "contact", "contactnumber", "whatsapp", "whatsappnumber", "telephone"),
