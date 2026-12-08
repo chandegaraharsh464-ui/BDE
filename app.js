@@ -375,12 +375,21 @@ function setupBusinessImport() {
       try {
         const result = await importBusinessFile(file);
 
-        alert(
-          `Import complete!\n` +
-          `Imported: ${result.imported}\n` +
-          `Duplicates skipped: ${result.duplicates}\n` +
-          `Invalid rows: ${result.invalid}`
-        );
+        let message =
+          `Import complete!\nTotal rows: ${result.totalRows ?? (result.imported + result.duplicates + result.invalid)}\nImported: ${result.imported}\nDuplicates skipped: ${result.duplicates}\nInvalid rows: ${result.invalid}`;
+
+        if (result.invalidRows?.length) {
+          message += "\n\nFirst invalid rows:\n" +
+            result.invalidRows.slice(0, 8).map(item =>
+              `Row ${item.row}: ${item.reason}`
+            ).join("\n");
+        }
+
+        if (result.imported === 0 && result.invalid > 0) {
+          message += "\n\nCheck that your first row contains a heading such as Business Name, Salon Name, Clinic Name or Name.";
+        }
+
+        alert(message);
 
         renderBusinesses();
         renderDashboard();
