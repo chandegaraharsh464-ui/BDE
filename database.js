@@ -313,7 +313,7 @@ function normalizeImportedRow(row) {
   return normalized;
 }
 
-function mapImportedBusiness(sourceRow) {
+function mapImportedBusiness(sourceRow, sheetCategory = "") {
   const row = normalizeImportedRow(sourceRow);
   const get = (...keys) => {
     for (const key of keys) {
@@ -325,35 +325,41 @@ function mapImportedBusiness(sourceRow) {
     return "";
   };
 
-  let category = get("category", "type", "businesstype", "businesscategory", "establishmenttype");
+  const rawName = get("name", "businessname", "salonname", "clinicname", "outletname", "companyname", "shopname", "brandname");
+  const address = get("address", "fulladdress", "location", "businessaddress", "completeaddress", "streetaddress");
+  let category = get("category", "type", "businesstype", "businesscategory") || sheetCategory || "Salon";
   const cat = normalizeText(category);
   if (/spa/.test(cat)) category = "Spa";
   else if (/clinic|skin|dermatology|aesthetic/.test(cat)) category = "Clinic";
   else if (/salon|beauty|hair/.test(cat)) category = "Salon";
-  else category = category || "Salon";
+
+  const inferredArea = rawName.includes(",") ? rawName.split(",").slice(1).join(",").trim() : "";
+  const area = get("area", "locality", "neighborhood", "suburb", "zone", "arealocality") || inferredArea;
+  const rating = get("googlerating", "rating");
+  const reviews = get("reviews", "reviewcount", "totalreviews");
+  const hours = get("hours", "openinghours", "workinghours");
+  const mapsLink = get("googlemapslink", "mapslink", "googlemaps", "mapurl");
+  const metadata = [
+    rating ? "Google rating: " + rating : "",
+    reviews ? "Reviews: " + reviews : "",
+    hours ? "Hours: " + hours : "",
+    mapsLink ? "Google Maps: " + mapsLink : ""
+  ].filter(Boolean).join("\n");
 
   return {
-    name: get("businessname", "name", "salonname", "clinicname", "outletname", "companyname", "shopname", "brandname"),
-    area: get("area", "locality", "neighborhood", "suburb", "zone") || (get("name").includes(",") ? get("name").split(",").slice(1).join(",").trim() : ""),
-    city: get("city", "town", "district") || "Mumbai",
-    notes: [
-      get("notes", "remarks", "comments", "description"),
-      get("googlerating", "rating") ? "Google rating: " + get("googlerating", "rating") : "",
-      get("reviews", "reviewcount") ? "Reviews: " + get("reviews", "reviewcount") : "",
-      get("hours", "openinghours", "workinghours") ? "Hours: " + get("hours", "openinghours", "workinghours") : "",
-      get("googlemapslink", "mapslink", "googlemaps", "mapurl") ? "Google Maps: " + get("googlemapslink", "mapslink", "googlemaps", "mapurl") : ""
-    ].filter(Boolean).join("\n"),
+    name: rawName,
     category,
-    contactPerson: get("contactperson", "owner", "contactname", "manager", "personname"),
-    phone: get("phone", "phonenumber", "mobile", "mobilenumber", "contact", "contactnumber", "contactnumber", "whatsapp", "whatsappnumber", "telephone"),
-    address: get("address", "fulladdress", "location", "businessaddress", "completeaddress", "streetaddress"),
-
+    contactPerson: get("contactperson", "owner", "contactname", "manager"),
+    phone: get("contactnumber", "phone", "phonenumber", "mobile", "mobilenumber", "contact", "whatsapp", "telephone"),
+    address,
+    area,
+    city: get("city", "town", "district") || "Mumbai",
     latitude: get("latitude", "lat"),
     longitude: get("longitude", "lng", "long", "lon"),
     priority: get("priority") || "Normal",
     status: get("status", "visitstatus") || "Not Visited",
-    followupDate: get("followupdate", "followup", "nextfollowup", "nextfollowupdate"),
-
+    followupDate: get("followupdate", "followup", "nextfollowup"),
+    notes: [get("notes", "remarks", "comments", "description"), metadata].filter(Boolean).join("\n")
   };
 }
 
@@ -365,7 +371,7 @@ function importBusinessRows(rows) {
 
   rows.forEach((row, index) => {
     const business = mapImportedBusiness(row);
-    const rowNumber = index + 2;
+    const rowNumber = index + 1;
     if (!business.name) {
       invalid++;
       invalidRows.push({ row: rowNumber, reason: "Missing business name; check the name column heading and cell." });
