@@ -197,177 +197,164 @@ function getBusinessById(id) {
   return getBusinesses().find(item => item.id === id) || null;
 }
 
-/* IMPORT EXCEL OR CSV */
-
+/* IMPORT FILES: CSV, TSV, TXT, XLS, XLSX, XLSM */
 async function importBusinessFile(file) {
-  if (!file) {
-    throw new Error("Please select a file.");
-  }
-
-  const extension = file.name.split(".").pop().toLowerCase();
-
+  if (!file) throw new Error("Please select a file.");
+  const extension = String(file.name.split(".").pop() || "").toLowerCase();
   let rows = [];
 
-  if (extension === "csv") {
-    const text = await file.text();
-    rows = parseCSV(text);
-  } else if (["xlsx", "xls"].includes(extension)) {
+  if (["csv", "tsv", "txt"].includes(extension)) {
+    rows = parseDelimitedText(await file.text(), extension);
+  } else if (["xlsx", "xls", "xlsm"].includes(extension)) {
     if (typeof XLSX === "undefined") {
-      throw new Error("Excel library could not load. Please use CSV.");
+      throw new Error("Excel reader did not load. Check your internet connection, refresh, or save the spreadsheet as CSV.");
     }
-
-    const buffer = await file.arrayBuffer();
-    const workbook = XLSX.read(buffer, { type: "array" });
-
-    const sheet = workbook.Sheets[workbook.SheetNames[0]];
-
-    rows = XLSX.utils.sheet_to_json(sheet, {
-      defval: ""
-    });
+    const workbook = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
+    const firstSheet = workbook.SheetNames[0];
+    if (!firstSheet) throw new Error("The Excel workbook has no worksheets.");
+    rows = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheet], {
+      defval: "", raw: false, blankrows: false
+    }).map(normalizeImportedRow);
   } else {
-    throw new Error("Only CSV, XLSX and XLS files are supported.");
+    throw new Error("Unsupported file type. Choose CSV, TSV, TXT, XLS, XLSX or XLSM. PDF and images are not spreadsheet files.");
   }
 
+  if (!rows.length) {
+    throw new Error("No data rows found. Ensure the first row contains column headings.");
+  }
   return importBusinessRows(rows);
 }
 
-/* CSV PARSER */
+function normalizeHeader(value) {
+  return String(value ?? "").replace(/^\uFEFF/, "").trim().toLowerCase()
+    .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]/g, "");
+}
 
-function parseCSV(text) {
-  const rows = [];
-  let row = [];
-  let value = "";
-  let insideQuotes = false;
-
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    const next = text[i + 1];
-
-    if (char === '"' && insideQuotes && next === '"') {
-      value += '"';
-      i++;
-    } else if (char === '"') {
-      insideQuotes = !insideQuotes;
-    } else if (char === "," && !insideQuotes) {
-      row.push(value);
-      value = "";
-    } else if ((char === "\n" || char === "\r") && !insideQuotes) {
-      if (char === "\r" && next === "\n") i++;
-
-      row.push(value);
-
-      if (row.some(cell => String(cell).trim() !== "")) {
-        rows.push(row);
-      }
-
-      row = [];
-      value = "";
-    } else {
-      value += char;
+function detectDelimiter(text, extension) {
+  if (extension === "tsv") return "\t";
+  const sample = String(text || "").split(/\r?\n/).slice(0, 5).join("\n");
+  const candidates = [",", ";", "\t"];
+  let best = ",", bestCount = -1;
+  for (const delimiter of candidates) {
+    let count = 0, quoted = false;
+    for (let i = 0; i < sample.length; i++) {
+      const char = sample[i];
+      if (char === '"' && quoted && sample[i + 1] === '"') i++;
+      else if (char === '"') quoted = !quoted;
+      else if (char === delimiter && !quoted) count++;
     }
+    if (count > bestCount) { bestCount = count; best = delimiter; }
   }
+  return best;
+}
 
+function parseDelimitedText(text, extension = "csv") {
+  const source = String(text || "").replace(/^\uFEFF/, "");
+  const delimiter = detectDelimiter(source, extension);
+  const matrix = [];
+  let row = [], value = "", quoted = false;
+
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i], next = source[i + 1];
+    if (char === '"' && quoted && next === '"') { value += '"'; i++; }
+    else if (char === '"') quoted = !quoted;
+    else if (char === delimiter && !quoted) { row.push(value); value = ""; }
+    else if ((char === "\n" || char === "\r") && !quoted) {
+      if (char === "\r" && next === "\n") i++;
+      row.push(value);
+      if (row.some(cell => String(cell).trim() !== "")) matrix.push(row);
+      row = []; value = "";
+    } else value += char;
+  }
   row.push(value);
+  if (row.some(cell => String(cell).trim() !== "")) matrix.push(row);
+  if (matrix.length < 2) return [];
 
-  if (row.some(cell => String(cell).trim() !== "")) {
-    rows.push(row);
-  }
-
-  if (rows.length < 2) return [];
-
-  const headers = rows[0].map(header =>
-    normalizeText(header).replace(/[^a-z0-9]/g, "")
-  );
-
-  return rows.slice(1).map(values => {
+  const headers = matrix[0].map(normalizeHeader);
+  return matrix.slice(1).map(values => {
     const object = {};
-
-    headers.forEach((header, index) => {
-      object[header] = values[index] ?? "";
-    });
-
+    headers.forEach((header, index) => { if (header) object[header] = values[index] ?? ""; });
     return object;
   });
 }
 
-/* MAP IMPORT COLUMN NAMES */
+function normalizeImportedRow(row) {
+  const normalized = {};
+  Object.entries(row || {}).forEach(([key, value]) => {
+    normalized[normalizeHeader(key)] = value ?? "";
+  });
+  return normalized;
+}
 
-function mapImportedBusiness(row) {
+function mapImportedBusiness(sourceRow) {
+  const row = normalizeImportedRow(sourceRow);
   const get = (...keys) => {
     for (const key of keys) {
-      if (row[key] !== undefined && row[key] !== "") {
-        return String(row[key]).trim();
+      const value = row[normalizeHeader(key)];
+      if (value !== undefined && value !== null && String(value).trim() !== "") {
+        return String(value).trim();
       }
     }
-
     return "";
   };
 
+  let category = get("category", "type", "businesstype", "businesscategory", "establishmenttype");
+  const cat = normalizeText(category);
+  if (/spa/.test(cat)) category = "Spa";
+  else if (/clinic|skin|dermatology|aesthetic/.test(cat)) category = "Clinic";
+  else if (/salon|beauty|hair/.test(cat)) category = "Salon";
+  else category = category || "Salon";
+
   return {
-    name: get("businessname", "name", "salonname", "clinicname"),
-    category: get("category", "type", "businesstype") || "Salon",
-    contactPerson: get("contactperson", "owner", "contactname"),
-    phone: get("phone", "phonenumber", "mobile", "contact"),
-    address: get("address", "fulladdress", "location"),
-    area: get("area", "locality", "neighborhood"),
-    city: get("city"),
+    name: get("businessname", "name", "salonname", "clinicname", "outletname", "companyname", "shopname", "brandname"),
+    category,
+    contactPerson: get("contactperson", "owner", "contactname", "manager", "personname"),
+    phone: get("phone", "phonenumber", "mobile", "mobilenumber", "contact", "contactnumber", "whatsapp", "whatsappnumber", "telephone"),
+    address: get("address", "fulladdress", "location", "businessaddress", "completeaddress", "streetaddress"),
+    area: get("area", "locality", "neighborhood", "suburb", "zone", "arealocality", "locationarea"),
+    city: get("city", "town", "district"),
     latitude: get("latitude", "lat"),
-    longitude: get("longitude", "lng", "long", "longitude"),
+    longitude: get("longitude", "lng", "long", "lon"),
     priority: get("priority") || "Normal",
     status: get("status", "visitstatus") || "Not Visited",
-    followupDate: get("followupdate", "followup"),
-    notes: get("notes", "remarks")
+    followupDate: get("followupdate", "followup", "nextfollowup", "nextfollowupdate"),
+    notes: get("notes", "remarks", "comments", "description")
   };
 }
 
-/* IMPORT BUSINESS ROWS */
-
 function importBusinessRows(rows) {
-  const businesses = getBusinesses();
-
-  let imported = 0;
-  let duplicates = 0;
-  let invalid = 0;
-
-  const duplicateRows = [];
+  const existing = getBusinesses();
+  const working = [...existing];
+  let imported = 0, duplicates = 0, invalid = 0;
+  const duplicateRows = [], invalidRows = [];
 
   rows.forEach((row, index) => {
     const business = mapImportedBusiness(row);
-
+    const rowNumber = index + 2;
     if (!business.name) {
       invalid++;
+      invalidRows.push({ row: rowNumber, reason: "Missing business name; check the name column heading and cell." });
       return;
     }
-
-    const duplicate = findDuplicateBusiness(business, businesses);
-
+    const duplicate = findDuplicateBusiness(business, working);
     if (duplicate) {
       duplicates++;
-
-      duplicateRows.push({
-        row: index + 2,
-        name: business.name
-      });
-
+      duplicateRows.push({ row: rowNumber, name: business.name });
       return;
     }
-
-    const result = addBusiness(business);
-
-    if (result.success) {
-      businesses.push(result.business);
-      imported++;
-    } else {
-      invalid++;
-    }
+    const now = new Date().toISOString();
+    working.push({
+      id: generateBusinessId(), ...business,
+      createdAt: now, updatedAt: now
+    });
+    imported++;
   });
 
-  return {
-    imported,
-    duplicates,
-    invalid,
-    duplicateRows
-  };
+  if (imported && !saveBusinesses(working)) {
+    throw new Error("Could not save imported records. Export a backup and check browser storage.");
+  }
+  return { imported, duplicates, invalid, totalRows: rows.length, duplicateRows, invalidRows };
 }
 
 /* EXPORT CSV */
