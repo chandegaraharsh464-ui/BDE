@@ -4,440 +4,440 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#101828">
 
   <title>BDE Route Planner</title>
 
-  <link rel="stylesheet" href="style.css">
+  <meta name="description" content="BDE Route Planner - Plan business visits, manage routes and track daily field work.">
+  <meta name="theme-color" content="#172554">
 
-  <!-- Leaflet map -->
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./style.css">
+
   <link
     rel="stylesheet"
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-  >
+  />
 </head>
 
 <body>
 
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-logo">B</div>
-      <div>
-        <h2>BDE Planner</h2>
-        <small>Business Route Manager</small>
-      </div>
+  <!-- LOGIN -->
+  <section id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <h1>BDE Planner</h1>
+      <p>Manage your field visits smarter.</p>
+
+      <form id="loginForm">
+        <label for="username">Username</label>
+        <input
+          id="username"
+          type="text"
+          placeholder="Enter username"
+          required
+        >
+
+        <label for="password">Password</label>
+        <input
+          id="password"
+          type="password"
+          placeholder="Enter password"
+          required
+        >
+
+        <button type="submit">Login</button>
+        <p id="loginMessage" role="alert"></p>
+      </form>
     </div>
+  </section>
 
-    <nav>
-      <button class="nav-link active" data-page="dashboard">
-        Dashboard
-      </button>
-
-      <button class="nav-link" data-page="businesses">
-        Businesses
-      </button>
-
-      <button class="nav-link" data-page="routes">
-        Route Planner
-      </button>
-
-      <button class="nav-link" data-page="schedule">
-        Schedule
-      </button>
-
-      <button class="nav-link" data-page="reports">
-        Reports
-      </button>
-    </nav>
-
-    <div class="sidebar-bottom">
-      <small>Personal BDE Workspace</small>
-      <p>Version 1.0</p>
-    </div>
-  </aside>
-
-  <main class="main-content">
+  <!-- MAIN APPLICATION -->
+  <div id="appScreen" class="app-screen hidden">
 
     <header class="topbar">
       <div>
-        <h1 id="page-title">Dashboard</h1>
-        <p>Plan visits. Manage businesses. Track progress.</p>
+        <h1>BDE Route Planner</h1>
+        <p>Daily Field Visit Management</p>
       </div>
 
-      <div class="topbar-actions">
-        <span id="today-date"></span>
-        <button class="primary-btn" id="add-business-btn">
-          + Add Business
-        </button>
-      </div>
+      <button id="logoutBtn" class="secondary-btn">
+        Logout
+      </button>
     </header>
 
-    <!-- DASHBOARD -->
-    <section class="page active" id="dashboard">
+    <nav class="main-nav">
+      <button data-page="dashboard" class="nav-btn active">Dashboard</button>
+      <button data-page="businesses" class="nav-btn">Businesses</button>
+      <button data-page="planner" class="nav-btn">Route Planner</button>
+      <button data-page="history" class="nav-btn">Visit History</button>
+      <button data-page="reports" class="nav-btn">Reports</button>
+      <button data-page="settings" class="nav-btn">Settings</button>
+    </nav>
 
-      <div class="stats-grid">
+    <main class="main-content">
 
-        <article class="stat-card">
-          <span>Total Businesses</span>
-          <h2 id="total-businesses">0</h2>
-        </article>
+      <!-- DASHBOARD -->
+      <section id="dashboardPage" class="page">
+        <div class="page-heading">
+          <h2>Dashboard</h2>
+          <p>Your daily business visit overview.</p>
+        </div>
 
-        <article class="stat-card">
-          <span>Visited</span>
-          <h2 id="visited-businesses">0</h2>
-        </article>
+        <div class="stats-grid">
+          <article class="stat-card">
+            <span>Businesses</span>
+            <strong id="totalBusinesses">0</strong>
+          </article>
 
-        <article class="stat-card">
-          <span>Follow-ups</span>
-          <h2 id="followup-businesses">0</h2>
-        </article>
+          <article class="stat-card">
+            <span>Today's Planned</span>
+            <strong id="plannedCount">0</strong>
+          </article>
 
-        <article class="stat-card">
-          <span>Onboarded</span>
-          <h2 id="onboarded-businesses">0</h2>
-        </article>
+          <article class="stat-card">
+            <span>Visited</span>
+            <strong id="visitedCount">0</strong>
+          </article>
 
-      </div>
-
-      <div class="content-grid">
-
-        <div class="panel">
-          <div class="panel-heading">
-            <h3>Today's Work</h3>
-            <span id="today-progress">0 completed</span>
-          </div>
-
-          <div id="today-visits">
-            <p class="empty-state">No visits planned yet.</p>
-          </div>
+          <article class="stat-card">
+            <span>Pending</span>
+            <strong id="pendingCount">0</strong>
+          </article>
         </div>
 
         <div class="panel">
           <h3>Quick Actions</h3>
-
-          <button class="action-btn" data-page="businesses">
-            Import Businesses
-          </button>
-
-          <button class="action-btn" data-page="routes">
-            Plan Today's Route
-          </button>
-
-          <button class="action-btn" data-page="reports">
-            View Reports
-          </button>
-        </div>
-
-      </div>
-    </section>
-
-    <!-- BUSINESSES -->
-    <section class="page" id="businesses">
-
-      <div class="panel">
-
-        <div class="panel-heading">
-          <div>
-            <h3>Business Database</h3>
-            <p>Manage salons, spas and clinics.</p>
-          </div>
-
-          <div class="button-group">
-            <label class="secondary-btn" for="import-file">
-              Import Excel / CSV
-            </label>
-
-            <input
-              type="file"
-              id="import-file"
-              accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm"
-              hidden
-            >
-
-            <button class="secondary-btn" id="export-btn">
-              Export CSV
-            </button>
+          <div class="action-buttons">
+            <button id="goToImport">Import Excel</button>
+            <button id="goToPlanner">Plan Today's Route</button>
           </div>
         </div>
 
-        <div class="filters">
+        <div class="panel">
+          <h3>Today's Progress</h3>
+          <div id="dailyProgress">No route planned yet.</div>
+        </div>
+      </section>
+
+      <!-- BUSINESSES -->
+      <section id="businessesPage" class="page hidden">
+        <div class="page-heading">
+          <h2>Businesses</h2>
+          <p>Manage your imported salon, spa and clinic records.</p>
+        </div>
+
+        <div class="panel" id="importPanel">
+          <h3>Import Excel Workbook</h3>
+
+          <p>
+            Upload your Excel workbook. All worksheets will be checked.
+          </p>
+
           <input
-            type="search"
-            id="business-search"
-            placeholder="Search business, area or phone..."
+            type="file"
+            id="excelFile"
+            accept=".xlsx,.xls,.csv"
           >
 
-          <select id="category-filter">
-            <option value="">All Categories</option>
+          <button id="importExcelBtn">Import Businesses</button>
+
+          <p id="importMessage" role="status"></p>
+        </div>
+
+        <div class="filter-row">
+          <input
+            id="businessSearch"
+            type="search"
+            placeholder="Search business or area..."
+          >
+
+          <select id="categoryFilter">
+            <option value="all">All Categories</option>
             <option value="Salon">Salon</option>
             <option value="Spa">Spa</option>
             <option value="Clinic">Clinic</option>
           </select>
 
-          <select id="status-filter">
-            <option value="">All Statuses</option>
-            <option value="Not Visited">Not Visited</option>
-            <option value="Called">Called</option>
-            <option value="Visited">Visited</option>
-            <option value="Interested">Interested</option>
-            <option value="Follow-up">Follow-up</option>
-            <option value="Onboarded">Onboarded</option>
-            <option value="Not Interested">Not Interested</option>
+          <select id="priorityFilter">
+            <option value="all">All Priorities</option>
+            <option value="High">High</option>
+            <option value="Medium">Medium</option>
+            <option value="Low">Low</option>
           </select>
         </div>
 
-        <div class="table-wrap">
+        <div class="table-wrapper">
           <table>
             <thead>
               <tr>
-                <th>Business</th>
+                <th>Name</th>
                 <th>Category</th>
-                <th>Area</th>
-                <th>Phone</th>
+                <th>Address</th>
                 <th>Priority</th>
                 <th>Status</th>
-                <th>Actions</th>
               </tr>
             </thead>
 
-            <tbody id="business-table">
+            <tbody id="businessTableBody">
               <tr>
-                <td colspan="7" class="empty-state">
-                  No businesses added yet.
-                </td>
+                <td colspan="5">No businesses imported yet.</td>
               </tr>
             </tbody>
           </table>
         </div>
+      </section>
 
-      </div>
-    </section>
+      <!-- ROUTE PLANNER -->
+      <section id="plannerPage" class="page hidden">
+        <div class="page-heading">
+          <h2>Route Planner</h2>
+          <p>Plan and organise your daily visits.</p>
+        </div>
 
-    <!-- ROUTE PLANNER -->
-    <section class="page" id="routes">
+        <div class="panel">
+          <h3>Planning Details</h3>
 
-      <div class="panel">
-        <h3>Plan Your Route</h3>
+          <div class="form-grid">
 
-        <div class="route-controls">
-          <div>
-            <label for="route-city">City</label>
-            <input
-              id="route-city"
-              placeholder="Enter city"
-              value="Ahmedabad"
-            >
-          </div>
+            <div>
+              <label for="citySelect">City</label>
+              <select id="citySelect">
+                <option value="Surat">Surat</option>
+                <option value="Mumbai">Mumbai</option>
+                <option value="Ahmedabad">Ahmedabad</option>
+                <option value="Other">Other City</option>
+              </select>
+            </div>
 
-          <div>
-            <label for="route-area">Area</label>
-            <input
-              id="route-area"
-              placeholder="Enter area (optional)"
-            >
-          </div>
+            <div>
+              <label for="customCity">Other City</label>
+              <input
+                id="customCity"
+                type="text"
+                placeholder="Enter city name"
+              >
+            </div>
 
-          <div>
-            <label for="start-location">Starting point</label>
-            <input
-              id="start-location"
-              placeholder="Starting latitude, longitude"
-            >
+            <div>
+              <label for="workDate">Visit Date</label>
+              <input type="date" id="workDate">
+            </div>
+
+            <div>
+              <label for="startTime">Start Time</label>
+              <input type="time" id="startTime" value="11:00">
+            </div>
+
+            <div>
+              <label for="workingHours">Working Hours</label>
+              <input
+                type="number"
+                id="workingHours"
+                min="1"
+                max="12"
+                value="8"
+              >
+            </div>
+
+            <div>
+              <label for="visitDuration">Visit Duration (minutes)</label>
+              <input
+                type="number"
+                id="visitDuration"
+                min="5"
+                value="45"
+              >
+            </div>
+
           </div>
         </div>
 
-        <button class="primary-btn" id="generate-route">
-          Generate Route
-        </button>
+        <div class="panel">
+          <h3>Starting Point</h3>
 
-        <div id="route-result" class="route-result">
-          Your planned route will appear here.
+          <select id="startType">
+            <option value="address">Manual Address</option>
+            <option value="business">Select a Business</option>
+            <option value="gps">Current GPS Location</option>
+          </select>
+
+          <input
+            type="text"
+            id="startAddress"
+            placeholder="Enter starting address"
+          >
+
+          <select id="startBusiness">
+            <option value="">Select starting business</option>
+          </select>
+
+          <button id="useCurrentLocation">Use My Location</button>
         </div>
 
-        <div id="map"></div>
+        <div class="panel">
+          <h3>Route Preferences</h3>
 
-      </div>
-    </section>
+          <label for="routePriority">Route Priority</label>
+          <select id="routePriority">
+            <option value="balanced">Balanced Distance + Priority</option>
+            <option value="distance">Shortest Distance</option>
+            <option value="priority">Business Priority</option>
+          </select>
 
-    <!-- SCHEDULE -->
-    <section class="page" id="schedule">
+          <label for="maxVisits">Maximum Visits</label>
+          <input
+            type="number"
+            id="maxVisits"
+            min="1"
+            value="8"
+          >
 
-      <div class="panel">
-        <h3>Daily Schedule</h3>
-
-        <div class="schedule-controls">
-          <div>
-            <label for="schedule-date">Date</label>
-            <input type="date" id="schedule-date">
-          </div>
-
-          <div>
-            <label for="working-hours">Working hours</label>
-            <input
-              type="number"
-              id="working-hours"
-              value="8"
-              min="1"
-              max="16"
-            >
-          </div>
-
-          <div>
-            <label for="visit-duration">Visit duration (minutes)</label>
-            <input
-              type="number"
-              id="visit-duration"
-              value="45"
-              min="15"
-              max="180"
-            >
-          </div>
+          <button id="generateRouteBtn">Generate Daily Route</button>
+          <p id="routeMessage" role="status"></p>
         </div>
 
-        <button class="primary-btn" id="generate-schedule">
-          Create Schedule
-        </button>
+        <div class="panel">
+          <h3>Today's Route</h3>
 
-        <div id="schedule-result">
-          <p class="empty-state">Your schedule will appear here.</p>
-        </div>
-      </div>
-
-    </section>
-
-    <!-- REPORTS -->
-    <section class="page" id="reports">
-
-      <div class="panel">
-        <h3>Visit Reports</h3>
-
-        <div class="report-grid">
-          <div>
-            <span>Total Businesses</span>
-            <h2 id="report-total">0</h2>
+          <div id="routeSummary">
+            Generate a route to see your visit plan.
           </div>
 
-          <div>
-            <span>Completed Visits</span>
-            <h2 id="report-visited">0</h2>
-          </div>
+          <div id="routeList"></div>
 
-          <div>
-            <span>Pending Visits</span>
-            <h2 id="report-pending">0</h2>
-          </div>
-
-          <div>
-            <span>Onboarded</span>
-            <h2 id="report-onboarded">0</h2>
-          </div>
+          <button id="recalculateRouteBtn">
+            Recalculate Route
+          </button>
         </div>
 
-        <p class="report-note">
-          Export your business database to keep a backup.
-        </p>
+        <div class="panel">
+          <h3>Interactive Route Map</h3>
+          <div id="routeMap"></div>
+        </div>
+      </section>
 
-        <button class="primary-btn" id="report-export">
-          Download Report CSV
-        </button>
-      </div>
-
-    </section>
-
-  </main>
-
-  <!-- ADD / EDIT BUSINESS MODAL -->
-  <div class="modal" id="business-modal">
-
-    <div class="modal-content">
-
-      <div class="modal-heading">
-        <h2 id="modal-title">Add Business</h2>
-        <button id="close-modal" class="close-btn">×</button>
-      </div>
-
-      <form id="business-form">
-
-        <input type="hidden" id="business-id">
-
-        <label for="business-name">Business Name *</label>
-        <input id="business-name" required>
-
-        <label for="business-category">Category *</label>
-        <select id="business-category" required>
-          <option value="Salon">Salon</option>
-          <option value="Spa">Spa</option>
-          <option value="Clinic">Clinic</option>
-        </select>
-
-        <label for="contact-person">Contact Person</label>
-        <input id="contact-person">
-
-        <label for="business-phone">Phone Number</label>
-        <input id="business-phone" type="tel">
-
-        <label for="business-address">Full Address</label>
-        <textarea id="business-address" rows="2"></textarea>
-
-        <label for="business-area">Area / Locality</label>
-        <input id="business-area">
-
-        <label for="business-city">City</label>
-        <input id="business-city">
-
-        <div class="form-grid">
-          <div>
-            <label for="business-lat">Latitude</label>
-            <input id="business-lat" type="number" step="any">
-          </div>
-
-          <div>
-            <label for="business-lng">Longitude</label>
-            <input id="business-lng" type="number" step="any">
-          </div>
+      <!-- VISIT HISTORY -->
+      <section id="historyPage" class="page hidden">
+        <div class="page-heading">
+          <h2>Visit History</h2>
+          <p>Track completed visits and follow-ups.</p>
         </div>
 
-        <label for="business-priority">Priority</label>
-        <select id="business-priority">
-          <option value="Normal">Normal</option>
-          <option value="High">High</option>
-          <option value="Very High">Very High</option>
-        </select>
+        <div class="panel">
+          <div class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Business</th>
+                  <th>Result</th>
+                  <th>Notes</th>
+                  <th>Follow-up</th>
+                </tr>
+              </thead>
 
-        <label for="business-status">Visit Status</label>
-        <select id="business-status">
-          <option value="Not Visited">Not Visited</option>
-          <option value="Called">Called</option>
-          <option value="Visited">Visited</option>
-          <option value="Interested">Interested</option>
-          <option value="Follow-up">Follow-up</option>
-          <option value="Onboarded">Onboarded</option>
-          <option value="Not Interested">Not Interested</option>
-        </select>
+              <tbody id="historyTableBody">
+                <tr>
+                  <td colspan="5">No visit history available.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
 
-        <label for="followup-date">Follow-up Date</label>
-        <input id="followup-date" type="date">
+      <!-- REPORTS -->
+      <section id="reportsPage" class="page hidden">
+        <div class="page-heading">
+          <h2>Reports</h2>
+          <p>Review your daily and monthly field activity.</p>
+        </div>
 
-        <label for="business-notes">Visit Notes</label>
-        <textarea id="business-notes" rows="3"></textarea>
+        <div class="panel">
+          <h3>Report Period</h3>
 
-        <button type="submit" class="primary-btn full-width">
-          Save Business
-        </button>
+          <select id="reportPeriod">
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+            <option value="business">Business Wise</option>
+          </select>
 
-      </form>
+          <button id="generateReportBtn">Generate Report</button>
+          <div id="reportOutput"></div>
 
-    </div>
+          <button id="exportCsvBtn">Export CSV</button>
+          <button id="backupBtn">Download Data Backup</button>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="settingsPage" class="page hidden">
+        <div class="page-heading">
+          <h2>Settings</h2>
+          <p>Configure your BDE Route Planner.</p>
+        </div>
+
+        <div class="panel">
+          <h3>Work Schedule</h3>
+
+          <label for="defaultStartTime">Default Start Time</label>
+          <input
+            type="time"
+            id="defaultStartTime"
+            value="11:00"
+          >
+
+          <label for="defaultWorkingHours">Default Working Hours</label>
+          <input
+            type="number"
+            id="defaultWorkingHours"
+            min="1"
+            max="12"
+            value="8"
+          >
+
+          <button id="saveSettingsBtn">Save Settings</button>
+          <p id="settingsMessage" role="status"></p>
+        </div>
+
+        <div class="panel">
+          <h3>Data Management</h3>
+
+          <button id="downloadBackupBtn">Download Backup</button>
+          <button id="restoreBackupBtn">Restore Backup</button>
+
+          <input
+            type="file"
+            id="restoreFile"
+            accept=".json"
+            hidden
+          >
+        </div>
+
+        <div class="panel">
+          <h3>Application Information</h3>
+          <p>BDE Route Planner V2</p>
+          <p>Version 2.0.0</p>
+        </div>
+      </section>
+
+    </main>
+
+    <footer class="footer">
+      <p>BDE Route Planner | Field Visit Management</p>
+    </footer>
+
   </div>
+
+  <!-- LIBRARIES -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <!-- Excel import support -->
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-
-  <script src="database.js?v=20261208-2"></script>
-  <script src="route.js?v=20261208-2"></script>
-  <script src="app.js?v=20261208-2"></script>
+  <!-- APPLICATION FILES -->
+  <script src="./database.js"></script>
+  <script src="./route.js"></script>
+  <script src="./app.js"></script>
 
 </body>
 </html>
