@@ -1,686 +1,1323 @@
+
 /* =========================================
-   BDE ROUTE PLANNER
+   BDE ROUTE PLANNER V2
    MAIN APPLICATION
 ========================================= */
 
-document.addEventListener("DOMContentLoaded", () => {
-  initializeApp();
-});
+(() => {
+  "use strict";
 
-/* APPLICATION INITIALIZATION */
+  const DB = window.BDEDatabase;
+  const ROUTE = window.BDERoute;
 
-function initializeApp() {
-  showTodayDate();
-  setupNavigation();
-  setupBusinessModal();
-  setupBusinessForm();
-  setupBusinessImport();
-  setupBusinessFilters();
-  setupRoutePlanner();
-  setupSchedule();
-  setupReports();
+  if (!DB || !ROUTE) {
+    alert("Application files are missing. Please check database.js and route.js.");
+    return;
+  }
 
-  renderDashboard();
-  renderBusinesses();
-  renderReports();
+  let activeRoute = null;
+  let currentStart = null;
+  let currentRoadData = null;
+  let isGenerating = false;
 
-  document.getElementById("schedule-date").value =
-    new Date().toISOString().slice(0, 10);
-}
+  const $ = id => document.getElementById(id);
 
-/* DATE */
+  const today = () => new Date().toISOString().slice(0, 10);
 
-function showTodayDate() {
-  const element = document.getElementById("today-date");
+  /* =========================================
+     LOGIN
+  ========================================= */
 
-  if (element) {
-    element.textContent = new Date().toLocaleDateString(
-      "en-IN",
+  function setupLogin() {
+    const loginForm = $("loginForm");
+
+    loginForm.addEventListener("submit", event => {
+      event.preventDefault();
+
+      const username = $("username").value.trim();
+      const password = $("password").value;
+
+      // Local demonstration login only.
+      // This is NOT secure production authentication.
+      const saved = DB.getSettings();
+
+      const expectedUsername = saved.username || "admin";
+      const expectedPassword = saved.password || "admin123";
+
+      if (
+        username === expectedUsername &&
+        password === expectedPassword
+      ) {
+        sessionStorage.setItem("bde_logged_in", "true");
+        showApplication();
+      } else {
+        $("loginMessage").textContent =
+          "Incorrect username or password.";
+      }
+    });
+
+    $("logoutBtn").addEventListener("click", () => {
+      sessionStorage.removeItem("bde_logged_in");
+      location.reload();
+    });
+
+    if (sessionStorage.getItem("bde_logged_in") === "true") {
+      showApplication();
+    }
+  }
+
+  function showApplication() {
+    $("loginScreen").classList.add("hidden");
+    $("appScreen").classList.remove("hidden");
+
+    initialiseApplication();
+  }
+
+  /* =========================================
+     NAVIGATION
+  ========================================= */
+
+  function setupNavigation() {
+    document.querySelectorAll(".nav-btn").forEach(button => {
+      button.addEventListener("click", () => {
+        showPage(button.dataset.page);
+      });
+    });
+
+    $("goToImport").addEventListener("click", () => {
+      showPage("businesses");
+      $("importPanel").scrollIntoView({ behavior: "smooth" });
+    });
+
+    $("goToPlanner").addEventListener("click", () => {
+      showPage("planner");
+    });
+  }
+
+  function showPage(pageName) {
+    document.querySelectorAll(".page").forEach(page => {
+      page.classList.add("hidden");
+    });
+
+    const page = $(pageName + "Page");
+
+    if (!page) return;
+
+    page.classList.remove("hidden");
+
+    document.querySelectorAll(".nav-btn").forEach(button => {
+      button.classList.toggle(
+        "active",
+        button.dataset.page === pageName
+      );
+    });
+
+    if (pageName === "dashboard") refreshDashboard();
+    if (pageName === "businesses") renderBusinesses();
+    if (pageName === "history") renderHistory();
+
+    if (pageName === "planner") {
+      setTimeout(() => {
+        if (activeRoute && currentStart) {
+          ROUTE.initialiseMap();
+          ROUTE.drawMap(
+            currentStart,
+            activeRoute,
+            currentRoadData
+          );
+        }
+      }, 150);
+    }
+  }
+
+  /* =========================================
+     APPLICATION INITIALISATION
+  ========================================= */
+
+  function initialiseApplication() {
+    const settings = DB.getSettings();
+
+    $("workDate").value = today();
+    $("startTime").value = settings.startTime || "11:00";
+    $("workingHours").value = settings.workingHours || 8;
+    $("visitDuration").value = settings.visitDuration || 45;
+
+    $("defaultStartTime").value = settings.startTime || "11:00";
+    $("defaultWorkingHours").value = settings.workingHours || 8;
+
+    setupNavigation();
+    setupExcelImport();
+    setupBusinessFilters();
+    setupRoutePlanner();
+    setupHistory();
+    setupReports();
+    setupSettings();
+    setupBackup();
+
+    renderBusinesses();
+    renderHistory();
+    refreshDashboard();
+    populateStartBusinesses();
+  }
+
+  /* =========================================
+     EXCEL IMPORT
+  ========================================= */
+
+  function setupExcelImport() {
+    $("importExcelBtn").addEventListener("click", importExcel);
+  }
+
+  function normaliseHeader(value) {
+    return String(value || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+  }
+
+  function findHeaderRow(rows) {
+    const knownHeaders = [
+      "name",
+      "businessname",
+      "address",
+      "contactnumber",
+      "googlerating",
+      "googlemapslink"
+    ];
+
+    let bestIndex = -1;
+    let bestScore = 0;
+
+    rows.slice(0, 25).forEach((row, index) => {
+      const values = row.map(normaliseHeader);
+      const score = knownHeaders.filter(
+        header => values.includes(header)
+      ).length;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestIndex = index;
+      }
+    });
+
+    return bestScore >= 2 ? bestIndex : -1;
+  }
+
+  function getCell(row, headers, possibleNames) {
+    for (const name of possibleNames) {
+      const index = headers.indexOf(normaliseHeader(name));
+
+      if (index !== -1) {
+        return row[index] ?? "";
+      }
+    }
+
+    return "";
+  }
+
+  function convertSheetToBusinesses(sheet) {
+    const rows = XLSX.utils.sheet_to_json(sheet, {
+      header: 1,
+      defval: "",
+      raw: false
+    });
+
+    const headerIndex = findHeaderRow(rows);
+
+    if (headerIndex === -1) {
+      return [];
+    }
+
+    const headers = rows[headerIndex].map(normaliseHeader);
+
+    return rows.slice(headerIndex + 1)
+      .filter(row => row.some(value => String(value).trim()))
+      .map(row => ({
+        Name: getCell(row, headers, [
+          "Name",
+          "Business Name",
+          "Business"
+        ]),
+
+        Address: getCell(row, headers, [
+          "Address",
+          "Location"
+        ]),
+
+        "Contact Number": getCell(row, headers, [
+          "Contact Number",
+          "Phone",
+          "Contact",
+          "Mobile"
+        ]),
+
+        "Google Rating": getCell(row, headers, [
+          "Google Rating",
+          "Rating"
+        ]),
+
+        Reviews: getCell(row, headers, [
+          "Reviews",
+          "Review Count"
+        ]),
+
+        Hours: getCell(row, headers, [
+          "Hours",
+          "Opening Hours"
+        ]),
+
+        "Google Maps Link": getCell(row, headers, [
+          "Google Maps Link",
+          "Maps Link",
+          "Google Maps"
+        ]),
+
+        City: getCell(row, headers, ["City"]),
+        Area: getCell(row, headers, ["Area"]),
+        Priority: getCell(row, headers, ["Priority"]),
+        Latitude: getCell(row, headers, ["Latitude", "Lat"]),
+        Longitude: getCell(row, headers, ["Longitude", "Lng"])
+      }));
+  }
+
+  async function importExcel() {
+    const file = $("excelFile").files[0];
+
+    if (!file) {
+      $("importMessage").textContent =
+        "Please select an Excel workbook first.";
+      return;
+    }
+
+    if (!window.XLSX) {
+      $("importMessage").textContent =
+        "Excel library did not load. Check your internet connection.";
+      return;
+    }
+
+    $("importExcelBtn").disabled = true;
+    $("importMessage").textContent = "Reading workbook...";
+
+    try {
+      const buffer = await file.arrayBuffer();
+
+      const workbook = XLSX.read(buffer, {
+        type: "array",
+        cellDates: false
+      });
+
+      let totalImported = 0;
+      let totalSkipped = 0;
+
+      workbook.SheetNames.forEach(sheetName => {
+        const sheet = workbook.Sheets[sheetName];
+
+        const rows = convertSheetToBusinesses(sheet);
+
+        const result = DB.importBusinesses(
+          rows,
+          sheetName
+        );
+
+        totalImported += result.imported;
+        totalSkipped += result.skipped;
+      });
+
+      renderBusinesses();
+      refreshDashboard();
+      populateStartBusinesses();
+
+      $("importMessage").textContent =
+        `Import complete: ${totalImported} businesses imported. ` +
+        `${totalSkipped} rows skipped.`;
+
+    } catch (error) {
+      console.error(error);
+
+      $("importMessage").textContent =
+        "Import failed: " + error.message;
+    } finally {
+      $("importExcelBtn").disabled = false;
+    }
+  }
+
+  /* =========================================
+     BUSINESS LIST
+  ========================================= */
+
+  function setupBusinessFilters() {
+    $("businessSearch").addEventListener("input", renderBusinesses);
+    $("categoryFilter").addEventListener("change", renderBusinesses);
+    $("priorityFilter").addEventListener("change", renderBusinesses);
+  }
+
+  function safeText(value) {
+    return String(value ?? "").replace(
+      /[&<>"']/g,
+      character => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      })[character]
+    );
+  }
+
+  function renderBusinesses() {
+    const businesses = DB.getBusinesses();
+
+    const search = $("businessSearch").value.toLowerCase();
+    const category = $("categoryFilter").value;
+    const priority = $("priorityFilter").value;
+
+    const filtered = businesses.filter(item => {
+      const matchesSearch =
+        item.name.toLowerCase().includes(search) ||
+        item.address.toLowerCase().includes(search) ||
+        (item.area || "").toLowerCase().includes(search);
+
+      const matchesCategory =
+        category === "all" || item.category === category;
+
+      const matchesPriority =
+        priority === "all" || item.priority === priority;
+
+      return matchesSearch && matchesCategory && matchesPriority;
+    });
+
+    $("businessTableBody").innerHTML = filtered.length
+      ? filtered.map(item => `
+          <tr>
+            <td>${safeText(item.name)}</td>
+            <td>${safeText(item.category)}</td>
+            <td>${safeText(item.address)}</td>
+            <td>${safeText(item.priority)}</td>
+            <td>${safeText(item.status)}</td>
+          </tr>
+        `).join("")
+      : `<tr><td colspan="5">No matching businesses found.</td></tr>`;
+
+    populateStartBusinesses();
+  }
+
+  function populateStartBusinesses() {
+    const select = $("startBusiness");
+
+    if (!select) return;
+
+    const previous = select.value;
+
+    select.innerHTML =
+      '<option value="">Select starting business</option>';
+
+    DB.getBusinesses().forEach(item => {
+      const option = document.createElement("option");
+      option.value = item.id;
+      option.textContent = item.name;
+      select.appendChild(option);
+    });
+
+    if (previous) select.value = previous;
+  }
+
+  /* =========================================
+     GEOCODING
+  ========================================= */
+
+  async function geocodeAddress(address) {
+    if (!address) return null;
+
+    const url =
+      "https://nominatim.openstreetmap.org/search?" +
+      new URLSearchParams({
+        q: address,
+        format: "json",
+        limit: "1"
+      });
+
+    try {
+      const response = await fetch(url);
+
+      if (!response.ok) return null;
+
+      const results = await response.json();
+
+      if (!results.length) return null;
+
+      return {
+        lat: Number(results[0].lat),
+        lng: Number(results[0].lon)
+      };
+    } catch (error) {
+      console.warn("Geocoding error:", error);
+      return null;
+    }
+  }
+
+  function delay(milliseconds) {
+    return new Promise(resolve =>
+      setTimeout(resolve, milliseconds)
+    );
+  }
+
+  async function locateBusiness(business) {
+    const existing = ROUTE.getCoordinates(business);
+
+    if (existing) return existing;
+
+    let coordinates = null;
+
+    // Try coordinates embedded in Google Maps URL.
+    if (business.mapsLink) {
+      const patterns = [
+        /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+        /[?&]q=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+        /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/
+      ];
+
+      for (const pattern of patterns) {
+        const match = business.mapsLink.match(pattern);
+
+        if (match) {
+          coordinates = {
+            lat: Number(match[1]),
+            lng: Number(match[2])
+          };
+          break;
+        }
+      }
+    }
+
+    if (!coordinates && business.address) {
+      coordinates = await geocodeAddress(
+        business.address
+      );
+      await delay(1100);
+    }
+
+    if (coordinates) {
+      DB.updateBusiness(business.id, {
+        latitude: coordinates.lat,
+        longitude: coordinates.lng
+      });
+    }
+
+    return coordinates;
+  }
+
+  /* =========================================
+     STARTING POINT
+  ========================================= */
+
+  function setupRoutePlanner() {
+    $("startType").addEventListener("change", updateStartFields);
+
+    $("useCurrentLocation").addEventListener(
+      "click",
+      getCurrentLocation
+    );
+
+    $("generateRouteBtn").addEventListener(
+      "click",
+      generateDailyRoute
+    );
+
+    $("recalculateRouteBtn").addEventListener(
+      "click",
+      recalculateRoute
+    );
+
+    $("routeList").addEventListener(
+      "click",
+      handleRouteActions
+    );
+
+    updateStartFields();
+  }
+
+  function updateStartFields() {
+    const type = $("startType").value;
+
+    $("startAddress").classList.toggle(
+      "hidden",
+      type !== "address"
+    );
+
+    $("startBusiness").classList.toggle(
+      "hidden",
+      type !== "business"
+    );
+
+    $("useCurrentLocation").classList.toggle(
+      "hidden",
+      type !== "gps"
+    );
+  }
+
+  async function getCurrentLocation() {
+    if (!navigator.geolocation) {
+      alert("Location is not supported by this device.");
+      return;
+    }
+
+    $("routeMessage").textContent =
+      "Getting your location...";
+
+    navigator.geolocation.getCurrentPosition(
+      position => {
+        currentStart = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude
+        };
+
+        $("routeMessage").textContent =
+          "Starting location selected.";
+      },
+      error => {
+        $("routeMessage").textContent =
+          "Could not access location: " + error.message;
+      },
       {
-        day: "numeric",
-        month: "short",
-        year: "numeric"
+        enableHighAccuracy: true,
+        timeout: 15000
       }
     );
   }
-}
 
-/* NAVIGATION */
+  async function resolveStart() {
+    const type = $("startType").value;
 
-function setupNavigation() {
-  document.querySelectorAll("[data-page]").forEach(button => {
-    button.addEventListener("click", () => {
-      showPage(button.dataset.page);
-    });
-  });
-}
+    if (type === "gps") {
+      if (!currentStart) {
+        await getCurrentLocation();
+      }
 
-function showPage(pageId) {
-  document.querySelectorAll(".page").forEach(page => {
-    page.classList.remove("active");
-  });
-
-  document.querySelectorAll(".nav-link").forEach(button => {
-    button.classList.remove("active");
-  });
-
-  const page = document.getElementById(pageId);
-
-  if (!page) return;
-
-  page.classList.add("active");
-
-  const navButton = document.querySelector(
-    `.nav-link[data-page="${pageId}"]`
-  );
-
-  if (navButton) {
-    navButton.classList.add("active");
-  }
-
-  const titles = {
-    dashboard: "Dashboard",
-    businesses: "Businesses",
-    routes: "Route Planner",
-    schedule: "Schedule",
-    reports: "Reports"
-  };
-
-  document.getElementById("page-title").textContent =
-    titles[pageId] || "BDE Planner";
-
-  if (pageId === "routes") {
-    setTimeout(() => {
-      initializeRouteMap()?.invalidateSize();
-    }, 150);
-  }
-
-  if (pageId === "dashboard") {
-    renderDashboard();
-  }
-
-  if (pageId === "reports") {
-    renderReports();
-  }
-}
-
-/* BUSINESS MODAL */
-
-function setupBusinessModal() {
-  const modal = document.getElementById("business-modal");
-
-  document.getElementById("add-business-btn")
-    .addEventListener("click", () => {
-      openBusinessModal();
-    });
-
-  document.getElementById("close-modal")
-    .addEventListener("click", closeBusinessModal);
-
-  modal.addEventListener("click", event => {
-    if (event.target === modal) {
-      closeBusinessModal();
+      return currentStart;
     }
-  });
-}
 
-function openBusinessModal(business = null) {
-  const form = document.getElementById("business-form");
+    if (type === "business") {
+      const business = DB.getBusiness(
+        $("startBusiness").value
+      );
 
-  form.reset();
+      if (!business) {
+        throw new Error("Select a starting business.");
+      }
 
-  document.getElementById("business-id").value =
-    business?.id || "";
+      const coordinates = await locateBusiness(business);
 
-  document.getElementById("modal-title").textContent =
-    business ? "Edit Business" : "Add Business";
+      if (!coordinates) {
+        throw new Error(
+          "Could not find coordinates for the starting business."
+        );
+      }
 
-  if (business) {
-    document.getElementById("business-name").value =
-      business.name || "";
+      return coordinates;
+    }
 
-    document.getElementById("business-category").value =
-      business.category || "Salon";
+    const address = $("startAddress").value.trim();
 
-    document.getElementById("contact-person").value =
-      business.contactPerson || "";
+    if (!address) {
+      throw new Error("Enter your starting address.");
+    }
 
-    document.getElementById("business-phone").value =
-      business.phone || "";
+    const coordinates = await geocodeAddress(address);
 
-    document.getElementById("business-address").value =
-      business.address || "";
+    if (!coordinates) {
+      throw new Error("Starting address could not be located.");
+    }
 
-    document.getElementById("business-area").value =
-      business.area || "";
-
-    document.getElementById("business-city").value =
-      business.city || "";
-
-    document.getElementById("business-lat").value =
-      business.latitude || "";
-
-    document.getElementById("business-lng").value =
-      business.longitude || "";
-
-    document.getElementById("business-priority").value =
-      business.priority || "Normal";
-
-    document.getElementById("business-status").value =
-      business.status || "Not Visited";
-
-    document.getElementById("followup-date").value =
-      business.followupDate || "";
-
-    document.getElementById("business-notes").value =
-      business.notes || "";
+    return coordinates;
   }
 
-  document.getElementById("business-modal").classList.add("show");
-}
+  /* =========================================
+     CITY AND AREA FILTERING
+  ========================================= */
 
-function closeBusinessModal() {
-  document.getElementById("business-modal").classList.remove("show");
-}
+  function selectedCity() {
+    const city = $("citySelect").value;
 
-/* BUSINESS FORM */
+    if (city === "Other") {
+      return $("customCity").value.trim();
+    }
 
-function setupBusinessForm() {
-  document.getElementById("business-form")
-    .addEventListener("submit", event => {
-      event.preventDefault();
+    return city;
+  }
 
-      const id = document.getElementById("business-id").value;
+  function matchesCity(business, city) {
+    if (!city) return true;
 
-      const business = {
-        name: document.getElementById("business-name").value.trim(),
-        category: document.getElementById("business-category").value,
-        contactPerson: document.getElementById("contact-person").value.trim(),
-        phone: document.getElementById("business-phone").value.trim(),
-        address: document.getElementById("business-address").value.trim(),
-        area: document.getElementById("business-area").value.trim(),
-        city: document.getElementById("business-city").value.trim(),
-        latitude: document.getElementById("business-lat").value,
-        longitude: document.getElementById("business-lng").value,
-        priority: document.getElementById("business-priority").value,
-        status: document.getElementById("business-status").value,
-        followupDate: document.getElementById("followup-date").value,
-        notes: document.getElementById("business-notes").value.trim()
+    const source = [
+      business.city,
+      business.address,
+      business.area
+    ].join(" ").toLowerCase();
+
+    return source.includes(city.toLowerCase());
+  }
+
+  /* =========================================
+     DAILY ROUTE GENERATION
+  ========================================= */
+
+  async function generateDailyRoute() {
+    if (isGenerating) return;
+
+    isGenerating = true;
+    $("generateRouteBtn").disabled = true;
+
+    try {
+      $("routeMessage").textContent =
+        "Finding starting point...";
+
+      const start = await resolveStart();
+
+      if (!start) {
+        throw new Error("Please choose a valid starting point.");
+      }
+
+      const city = selectedCity();
+
+      let businesses = DB.getBusinesses().filter(item =>
+        matchesCity(item, city)
+      );
+
+      if (!businesses.length) {
+        throw new Error(
+          "No businesses found for this city. Check your imported records."
+        );
+      }
+
+      const maximum = Math.max(
+        1,
+        Number($("maxVisits").value) || 8
+      );
+
+      const workHours = Math.max(
+        1,
+        Number($("workingHours").value) || 8
+      );
+
+      const visitMinutes = Math.max(
+        5,
+        Number($("visitDuration").value) || 45
+      );
+
+      const startTime = $("startTime").value || "11:00";
+
+      const date = $("workDate").value || today();
+
+      const mode = $("routePriority").value;
+
+      const appointments = businesses.filter(
+        item => item.appointmentDate === date
+      );
+
+      $("routeMessage").textContent =
+        "Locating businesses. This may take a moment...";
+
+      const located = [];
+
+      for (const business of businesses) {
+        const coordinates = await locateBusiness(business);
+
+        if (coordinates) {
+          located.push({
+            ...business,
+            latitude: coordinates.lat,
+            longitude: coordinates.lng
+          });
+        }
+      }
+
+      if (!located.length) {
+        throw new Error(
+          "No businesses could be located. Check addresses and Maps links."
+        );
+      }
+
+      // Keep appointment businesses in the candidate list.
+      const appointmentIds = new Set(
+        appointments.map(item => item.id)
+      );
+
+      const candidates = located.filter(item =>
+        item.status !== "Visited" ||
+        appointmentIds.has(item.id)
+      );
+
+      if (!candidates.length) {
+        throw new Error("No pending businesses are available.");
+      }
+
+      $("routeMessage").textContent =
+        "Calculating the best route...";
+
+      const routeResult = await ROUTE.build(
+        start,
+        candidates,
+        mode
+      );
+
+      activeRoute = routeResult.businesses.slice(0, maximum);
+      currentStart = start;
+
+      // Recalculate road routing for the final visit selection.
+      const finalPoints = [
+        start,
+        ...activeRoute.map(item => item.coordinates)
+      ];
+
+      currentRoadData = await ROUTE.getRoadRoute(finalPoints);
+
+      ROUTE.drawMap(
+        start,
+        activeRoute,
+        currentRoadData
+      );
+
+      const totalMinutes =
+        (currentRoadData?.durationMinutes || 0) +
+        activeRoute.length * visitMinutes;
+
+      const availableMinutes = workHours * 60;
+
+      if (totalMinutes > availableMinutes) {
+        $("routeMessage").textContent =
+          "Warning: Your selected visits may exceed your working hours.";
+      } else {
+        $("routeMessage").textContent =
+          "Route generated successfully.";
+      }
+
+      const schedule = makeSchedule(
+        activeRoute,
+        startTime,
+        visitMinutes,
+        currentRoadData
+      );
+
+      activeRoute = schedule.businesses;
+
+      renderRoute(schedule, currentRoadData);
+
+      DB.saveRoute({
+        date,
+        city,
+        start,
+        businesses: activeRoute,
+        distanceKm: currentRoadData?.distanceKm || 0,
+        travelMinutes: currentRoadData?.durationMinutes || 0,
+        startTime,
+        visitDuration: visitMinutes
+      });
+
+      refreshDashboard();
+
+    } catch (error) {
+      console.error(error);
+      $("routeMessage").textContent = error.message;
+    } finally {
+      isGenerating = false;
+      $("generateRouteBtn").disabled = false;
+    }
+  }
+
+  function makeSchedule(
+    businesses,
+    startTime,
+    visitMinutes,
+    roadData
+  ) {
+    let currentMinutes = timeToMinutes(startTime);
+
+    const legs = roadData?.legs || [];
+
+    const scheduled = businesses.map((business, index) => {
+      const travel = legs[index]
+        ? legs[index].durationMinutes
+        : 0;
+
+      currentMinutes += travel;
+
+      const arrival = minutesToTime(currentMinutes);
+
+      const visitStart = currentMinutes;
+
+      currentMinutes += visitMinutes;
+
+      return {
+        ...business,
+        arrivalTime: arrival,
+        visitStart,
+        visitEnd: minutesToTime(currentMinutes),
+        travelMinutes: Math.round(travel)
       };
+    });
 
-      const result = id
-        ? updateBusiness(id, business)
-        : addBusiness(business);
+    return {
+      businesses: scheduled,
+      endTime: minutesToTime(currentMinutes)
+    };
+  }
 
-      if (!result.success) {
-        alert(result.message);
+  function timeToMinutes(value) {
+    const [hours, minutes] = value.split(":").map(Number);
+    return hours * 60 + minutes;
+  }
+
+  function minutesToTime(value) {
+    const hours = Math.floor(value / 60) % 24;
+    const minutes = Math.round(value % 60);
+
+    return String(hours).padStart(2, "0") +
+      ":" +
+      String(minutes).padStart(2, "0");
+  }
+
+  /* =========================================
+     ROUTE DISPLAY AND MANUAL REORDER
+  ========================================= */
+
+  function renderRoute(schedule, roadData) {
+    const businesses = schedule.businesses;
+
+    const distance = roadData
+      ? roadData.distanceKm.toFixed(1)
+      : "N/A";
+
+    const travel = roadData
+      ? Math.round(roadData.durationMinutes)
+      : "N/A";
+
+    $("routeSummary").innerHTML = `
+      <strong>${businesses.length} planned visits</strong><br>
+      Estimated road distance: ${distance} km<br>
+      Estimated travel time: ${travel} minutes<br>
+      Estimated schedule end: ${schedule.endTime}
+      ${roadData?.fallback
+        ? "<br>Approximate estimates: road routing unavailable."
+        : ""}
+      <br><br>
+      <button id="openGoogleMaps">Open Route in Google Maps</button>
+    `;
+
+    $("openGoogleMaps").addEventListener("click", () => {
+      const url = ROUTE.getGoogleMapsUrl(
+        currentStart,
+        businesses
+      );
+
+      window.open(url, "_blank", "noopener");
+    });
+
+    $("routeList").innerHTML = businesses.map(
+      (item, index) => `
+        <div class="route-stop" data-index="${index}">
+          <div class="route-number">${index + 1}</div>
+
+          <div class="route-stop-content">
+            <strong>${safeText(item.name)}</strong>
+            <small>
+              ${safeText(item.category)} |
+              ${safeText(item.address)}
+            </small>
+            <small>
+              Arrival: ${safeText(item.arrivalTime || "")}
+              | Visit: ${safeText(item.visitStart ? minutesToTime(item.visitStart) : "")}
+            </small>
+            <small>Priority: ${safeText(item.priority)}</small>
+          </div>
+
+          <div class="route-stop-actions">
+            <button data-action="up" data-index="${index}">↑</button>
+            <button data-action="down" data-index="${index}">↓</button>
+            <button data-action="visit" data-index="${index}">Update Visit</button>
+          </div>
+        </div>
+      `
+    ).join("");
+
+    ROUTE.drawMap(
+      currentStart,
+      businesses,
+      roadData
+    );
+  }
+
+  async function handleRouteActions(event) {
+    const button = event.target.closest("button[data-action]");
+
+    if (!button || !activeRoute) return;
+
+    const index = Number(button.dataset.index);
+    const action = button.dataset.action;
+
+    if (action === "visit") {
+      recordVisit(activeRoute[index]);
+      return;
+    }
+
+    if (action === "up" || action === "down") {
+      const direction = action === "up" ? -1 : 1;
+      const nextIndex = index + direction;
+
+      if (
+        nextIndex < 0 ||
+        nextIndex >= activeRoute.length
+      ) {
         return;
       }
 
-      closeBusinessModal();
+      const temp = activeRoute[index];
 
-      renderDashboard();
-      renderBusinesses();
-      renderReports();
+      activeRoute[index] = activeRoute[nextIndex];
+      activeRoute[nextIndex] = temp;
 
-      alert(id ? "Business updated." : "Business added.");
-    });
-}
-
-/* RENDER BUSINESS TABLE */
-
-function renderBusinesses() {
-  const tbody = document.getElementById("business-table");
-
-  const search = normalizeText(
-    document.getElementById("business-search").value
-  );
-
-  const category =
-    document.getElementById("category-filter").value;
-
-  const status =
-    document.getElementById("status-filter").value;
-
-  const businesses = getBusinesses().filter(business => {
-    const searchText = normalizeText([
-      business.name,
-      business.phone,
-      business.area,
-      business.city,
-      business.address
-    ].join(" "));
-
-    return (
-      (!search || searchText.includes(search)) &&
-      (!category || business.category === category) &&
-      (!status || business.status === status)
-    );
-  });
-
-  if (!businesses.length) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="7" class="empty-state">
-          No matching businesses found.
-        </td>
-      </tr>
-    `;
-
-    return;
+      await recalculateRoute();
+    }
   }
 
-  tbody.innerHTML = businesses.map(business => `
-    <tr>
-      <td>
-        <strong>${escapeHTML(business.name)}</strong>
-        <br>
-        <small>${escapeHTML(business.city || "")}</small>
-      </td>
+  async function recalculateRoute() {
+    if (!activeRoute || !currentStart) return;
 
-      <td>${escapeHTML(business.category)}</td>
+    try {
+      $("routeMessage").textContent =
+        "Recalculating route...";
 
-      <td>${escapeHTML(business.area || "-")}</td>
+      const points = [
+        currentStart,
+        ...activeRoute.map(item => item.coordinates)
+      ];
 
-      <td>${escapeHTML(business.phone || "-")}</td>
+      currentRoadData = await ROUTE.getRoadRoute(points);
 
-      <td>${escapeHTML(business.priority)}</td>
+      const schedule = makeSchedule(
+        activeRoute,
+        $("startTime").value || "11:00",
+        Number($("visitDuration").value) || 45,
+        currentRoadData
+      );
 
-      <td>
-        <span class="status ${statusClass(business.status)}">
-          ${escapeHTML(business.status)}
-        </span>
-      </td>
+      activeRoute = schedule.businesses;
 
-      <td>
-        <button
-          class="table-action"
-          data-edit="${business.id}"
-        >Edit</button>
+      renderRoute(schedule, currentRoadData);
 
-        <button
-          class="table-action delete-action"
-          data-delete="${business.id}"
-        >Delete</button>
-      </td>
-    </tr>
-  `).join("");
+      DB.saveRoute({
+        date: $("workDate").value || today(),
+        city: selectedCity(),
+        start: currentStart,
+        businesses: activeRoute,
+        distanceKm: currentRoadData.distanceKm,
+        travelMinutes: currentRoadData.durationMinutes
+      });
 
-  tbody.querySelectorAll("[data-edit]").forEach(button => {
-    button.addEventListener("click", () => {
-      const business = getBusinessById(button.dataset.edit);
+      $("routeMessage").textContent =
+        "Route updated.";
 
-      if (business) openBusinessModal(business);
+    } catch (error) {
+      $("routeMessage").textContent = error.message;
+    }
+  }
+
+  /* =========================================
+     VISIT UPDATES
+  ========================================= */
+
+  function recordVisit(business) {
+    if (!business) return;
+
+    const result = prompt(
+      "Enter visit result: Visited, Interested, Follow-up, or Closed",
+      "Visited"
+    );
+
+    if (result === null) return;
+
+    const notes = prompt("Enter visit notes:", "") || "";
+
+    const followUpDate = prompt(
+      "Follow-up date (YYYY-MM-DD), if needed:",
+      ""
+    ) || "";
+
+    DB.addVisit({
+      businessId: business.id,
+      businessName: business.name,
+      date: $("workDate").value || today(),
+      result,
+      notes,
+      followUpDate
     });
-  });
 
-  tbody.querySelectorAll("[data-delete]").forEach(button => {
-    button.addEventListener("click", () => {
-      const id = button.dataset.delete;
+    renderHistory();
+    renderBusinesses();
+    refreshDashboard();
 
-      if (!confirm("Delete this business permanently?")) return;
+    $("routeMessage").textContent =
+      `${business.name} visit updated.`;
 
-      deleteBusiness(id);
+    if (result.toLowerCase() === "visited") {
+      activeRoute = activeRoute.filter(
+        item => item.id !== business.id
+      );
 
-      renderBusinesses();
-      renderDashboard();
-      renderReports();
+      recalculateRoute();
+    }
+  }
+
+  function setupHistory() {
+    // History rendering is handled by renderHistory().
+  }
+
+  function renderHistory() {
+    const history = DB.getHistory().slice().reverse();
+
+    $("historyTableBody").innerHTML = history.length
+      ? history.map(item => `
+          <tr>
+            <td>${safeText(item.date)}</td>
+            <td>${safeText(item.businessName)}</td>
+            <td>${safeText(item.result)}</td>
+            <td>${safeText(item.notes)}</td>
+            <td>${safeText(item.followUpDate)}</td>
+          </tr>
+        `).join("")
+      : `<tr><td colspan="5">No visit history available.</td></tr>`;
+  }
+
+  /* =========================================
+     DASHBOARD
+  ========================================= */
+
+  function refreshDashboard() {
+    const businesses = DB.getBusinesses();
+    const history = DB.getHistory();
+
+    const route = DB.getRoute(today());
+
+    const visitedToday = history.filter(item =>
+      item.date === today()
+    ).length;
+
+    const planned = route?.businesses?.length || 0;
+
+    $("totalBusinesses").textContent = businesses.length;
+    $("plannedCount").textContent = planned;
+    $("visitedCount").textContent = visitedToday;
+    $("pendingCount").textContent = Math.max(
+      0,
+      planned - visitedToday
+    );
+
+    $("dailyProgress").textContent = planned
+      ? `${visitedToday} visits recorded out of ${planned} planned.`
+      : "No route planned yet.";
+  }
+
+  /* =========================================
+     REPORTS
+  ========================================= */
+
+  function setupReports() {
+    $("generateReportBtn").addEventListener(
+      "click",
+      generateReport
+    );
+
+    $("exportCsvBtn").addEventListener(
+      "click",
+      exportCSV
+    );
+  }
+
+  function generateReport() {
+    const period = $("reportPeriod").value;
+    const history = DB.getHistory();
+
+    let selected = history;
+
+    const now = new Date();
+
+    if (period === "daily") {
+      selected = history.filter(item => item.date === today());
+    }
+
+    if (period === "weekly") {
+      const weekAgo = new Date(now);
+      weekAgo.setDate(now.getDate() - 7);
+
+      selected = history.filter(item =>
+        new Date(item.date) >= weekAgo
+      );
+    }
+
+    if (period === "monthly") {
+      const month = today().slice(0, 7);
+
+      selected = history.filter(item =>
+        item.date.startsWith(month)
+      );
+    }
+
+    const counts = {};
+
+    selected.forEach(item => {
+      counts[item.businessName] =
+        (counts[item.businessName] || 0) + 1;
     });
-  });
-}
 
-function statusClass(status) {
-  return normalizeText(status).replace(/\s+/g, "-");
-}
+    $("reportOutput").innerHTML = `
+      <h3>Report Summary</h3>
+      <p>Total recorded visits: <strong>${selected.length}</strong></p>
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr><th>Business</th><th>Visits</th></tr>
+          </thead>
+          <tbody>
+            ${
+              Object.entries(counts).map(([name, count]) => `
+                <tr>
+                  <td>${safeText(name)}</td>
+                  <td>${count}</td>
+                </tr>
+              `).join("") ||
+              `<tr><td colspan="2">No records found.</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
 
-function escapeHTML(value) {
-  return String(value ?? "").replace(/[&<>"']/g, character => {
-    const entities = {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;"
-    };
+  function exportCSV() {
+    const history = DB.getHistory();
 
-    return entities[character];
-  });
-}
+    const headers = [
+      "Date",
+      "Business",
+      "Result",
+      "Notes",
+      "Follow-up"
+    ];
 
-/* BUSINESS FILTERS */
+    const rows = history.map(item => [
+      item.date,
+      item.businessName,
+      item.result,
+      item.notes,
+      item.followUpDate
+    ]);
 
-function setupBusinessFilters() {
-  document.getElementById("business-search")
-    .addEventListener("input", renderBusinesses);
+    const csv = [headers, ...rows]
+      .map(row => row.map(value =>
+        '"' + String(value ?? "").replace(/"/g, '""') + '"'
+      ).join(","))
+      .join("\n");
 
-  document.getElementById("category-filter")
-    .addEventListener("change", renderBusinesses);
+    downloadFile(
+      csv,
+      "BDE_Visit_Report.csv",
+      "text/csv"
+    );
+  }
 
-  document.getElementById("status-filter")
-    .addEventListener("change", renderBusinesses);
+  /* =========================================
+     SETTINGS
+  ========================================= */
 
-  document.getElementById("export-btn")
-    .addEventListener("click", exportBusinessesCSV);
-}
+  function setupSettings() {
+    $("saveSettingsBtn").addEventListener("click", () => {
+      const settings = DB.getSettings();
 
-/* IMPORT FILE */
+      settings.startTime =
+        $("defaultStartTime").value || "11:00";
 
-function setupBusinessImport() {
-  document.getElementById("import-file")
-    .addEventListener("change", async event => {
-      const file = event.target.files[0];
+      settings.workingHours =
+        Number($("defaultWorkingHours").value) || 8;
 
-      if (!file) return;
+      settings.visitDuration =
+        Number($("visitDuration").value) || 45;
 
-      try {
-        const result = await importBusinessFile(file);
+      if (DB.saveSettings(settings)) {
+        $("settingsMessage").textContent =
+          "Settings saved successfully.";
+      }
+    });
+  }
 
-        let message =
-          `Import complete!\nTotal rows: ${result.totalRows ?? (result.imported + result.duplicates + result.invalid)}\nImported: ${result.imported}\nDuplicates skipped: ${result.duplicates}\nInvalid rows: ${result.invalid}`;
+  /* =========================================
+     BACKUP AND RESTORE
+  ========================================= */
 
-        if (result.invalidRows?.length) {
-          message += "\n\nFirst invalid rows:\n" +
-            result.invalidRows.slice(0, 8).map(item =>
-              `Row ${item.row}: ${item.reason}`
-            ).join("\n");
-        }
+  function setupBackup() {
+    $("backupBtn").addEventListener("click", downloadBackup);
+    $("downloadBackupBtn").addEventListener("click", downloadBackup);
 
-        if (result.imported === 0 && result.invalid > 0) {
-          message += "\n\nCheck that your first row contains a heading such as Business Name, Salon Name, Clinic Name or Name.";
-        }
+    $("restoreBackupBtn").addEventListener("click", () => {
+      $("restoreFile").click();
+    });
 
-        alert(message);
+    $("restoreFile").addEventListener("change", restoreBackup);
+  }
 
-        renderBusinesses();
-        renderDashboard();
-        renderReports();
+  function downloadBackup() {
+    const backup = DB.exportBackup();
 
-      } catch (error) {
-        alert("Import failed: " + error.message);
+    downloadFile(
+      JSON.stringify(backup, null, 2),
+      "BDE_Backup_" + today() + ".json",
+      "application/json"
+    );
+  }
+
+  async function restoreBackup() {
+    const file = $("restoreFile").files[0];
+
+    if (!file) return;
+
+    try {
+      const data = JSON.parse(await file.text());
+
+      if (!confirm(
+        "Restore this backup? Existing application data will be replaced."
+      )) {
+        return;
       }
 
-      event.target.value = "";
+      DB.restoreBackup(data);
+
+      alert("Backup restored successfully.");
+      location.reload();
+
+    } catch (error) {
+      alert("Backup restore failed: " + error.message);
+    }
+  }
+
+  function downloadFile(content, filename, mimeType) {
+    const blob = new Blob([content], {
+      type: mimeType
     });
-}
 
-/* DASHBOARD */
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
 
-function renderDashboard() {
-  const businesses = getBusinesses();
+    link.href = url;
+    link.download = filename;
 
-  const visited = businesses.filter(item =>
-    item.status === "Visited"
-  ).length;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
 
-  const followups = businesses.filter(item =>
-    item.status === "Follow-up"
-  ).length;
-
-  const onboarded = businesses.filter(item =>
-    item.status === "Onboarded"
-  ).length;
-
-  document.getElementById("total-businesses").textContent =
-    businesses.length;
-
-  document.getElementById("visited-businesses").textContent =
-    visited;
-
-  document.getElementById("followup-businesses").textContent =
-    followups;
-
-  document.getElementById("onboarded-businesses").textContent =
-    onboarded;
-
-  renderTodayVisits();
-}
-
-/* TODAY'S VISITS */
-
-function renderTodayVisits() {
-  const container = document.getElementById("today-visits");
-
-  const visits = getDailyPlan();
-
-  const completed = visits.filter(item =>
-    item.completed
-  ).length;
-
-  document.getElementById("today-progress").textContent =
-    `${completed} / ${visits.length} completed`;
-
-  if (!visits.length) {
-    container.innerHTML =
-      '<p class="empty-state">No visits planned yet.</p>';
-
-    return;
+    URL.revokeObjectURL(url);
   }
 
-  container.innerHTML = visits.map(item => `
-    <div class="schedule-item">
-      <div>
-        <strong>${escapeHTML(item.name)}</strong>
-        <small>${escapeHTML(item.area || "")}</small>
-      </div>
+  /* =========================================
+     START APPLICATION
+  ========================================= */
 
-      <label>
-        <input
-          type="checkbox"
-          data-visit-complete="${item.id}"
-          ${item.completed ? "checked" : ""}
-          style="width:auto"
-        >
-        Completed
-      </label>
-    </div>
-  `).join("");
+  document.addEventListener("DOMContentLoaded", setupLogin);
 
-  container.querySelectorAll("[data-visit-complete]")
-    .forEach(checkbox => {
-      checkbox.addEventListener("change", () => {
-        updateVisitCompletion(
-          checkbox.dataset.visitComplete,
-          checkbox.checked
-        );
-      });
-    });
-}
-
-/* DAILY PLAN STORAGE */
-
-const DAILY_PLAN_KEY = "bde_route_planner_daily_plan";
-
-function getDailyPlan() {
-  try {
-    const stored = JSON.parse(
-      localStorage.getItem(DAILY_PLAN_KEY)
-    ) || {};
-
-    return stored[getSelectedDate()] || [];
-  } catch (error) {
-    return [];
-  }
-}
-
-function saveDailyPlan(visits) {
-  try {
-    const stored = JSON.parse(
-      localStorage.getItem(DAILY_PLAN_KEY)
-    ) || {};
-
-    stored[getSelectedDate()] = visits;
-
-    localStorage.setItem(
-      DAILY_PLAN_KEY,
-      JSON.stringify(stored)
-    );
-
-    return true;
-  } catch (error) {
-    alert("Unable to save your schedule. Export your data backup.");
-    return false;
-  }
-}
-
-function getSelectedDate() {
-  return document.getElementById("schedule-date").value ||
-    new Date().toISOString().slice(0, 10);
-}
-
-function updateVisitCompletion(id, completed) {
-  const visits = getDailyPlan();
-
-  const updated = visits.map(item =>
-    item.id === id
-      ? { ...item, completed }
-      : item
-  );
-
-  if (!saveDailyPlan(updated)) return;
-
-  renderTodayVisits();
-}
-
-/* ROUTE PLANNER */
-
-function setupRoutePlanner() {
-  document.getElementById("generate-route")
-    .addEventListener("click", planDailyRoute);
-}
-
-/* DAILY SCHEDULE */
-
-function setupSchedule() {
-  document.getElementById("generate-schedule")
-    .addEventListener("click", createDailySchedule);
-}
-
-function createDailySchedule() {
-  const route = currentRoute;
-
-  const workingHours = Number(
-    document.getElementById("working-hours").value
-  );
-
-  const visitDuration = Number(
-    document.getElementById("visit-duration").value
-  );
-
-  if (!route.length) {
-    alert("Generate your route first.");
-    return;
-  }
-
-  if (
-    !Number.isFinite(workingHours) ||
-    workingHours <= 0 ||
-    !Number.isFinite(visitDuration) ||
-    visitDuration <= 0
-  ) {
-    alert("Enter valid working hours and visit duration.");
-    return;
-  }
-
-  const totalMinutes = workingHours * 60;
-
-  // Initial planning allowance:
-  // 60 minutes for breaks and other flexible time.
-  const availableMinutes = totalMinutes - 60;
-
-  const capacity = Math.floor(
-    availableMinutes / visitDuration
-  );
-
-  const selectedVisits = route.slice(
-    0,
-    Math.max(0, capacity)
-  );
-
-  const visits = selectedVisits.map(business => ({
-    id: business.id,
-    name: business.name,
-    area: business.area,
-    completed: false
-  }));
-
-  if (!saveDailyPlan(visits)) return;
-
-  const result = document.getElementById("schedule-result");
-
-  let currentMinutes = 9 * 60;
-
-  result.innerHTML = `
-    <h3>Today's Visit Schedule</h3>
-    <p>${visits.length} visits planned</p>
-    <p>${visitDuration} minutes per visit</p>
-    <p>60 minutes reserved for breaks and flexible time</p>
-    <div id="schedule-list"></div>
-  `;
-
-  const list = result.querySelector("#schedule-list");
-
-  list.innerHTML = visits.map((business, index) => {
-    const start = formatTime(currentMinutes);
-
-    currentMinutes += visitDuration;
-
-    const end = formatTime(currentMinutes);
-
-    return `
-      <div class="schedule-item">
-        <div>
-          <strong>${index + 1}. ${escapeHTML(business.name)}</strong>
-          <small>${escapeHTML(business.area || "")}</small>
-        </div>
-
-        <div class="schedule-time">
-          ${start} – ${end}
-        </div>
-      </div>
-    `;
-  }).join("");
-
-  renderTodayVisits();
-}
-
-function formatTime(minutes) {
-  const hours = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-
-  const period = hours >= 12 ? "PM" : "AM";
-
-  const displayHour = hours % 12 || 12;
-
-  return `${displayHour}:${String(mins).padStart(2, "0")} ${period}`;
-}
-
-/* REPORTS */
-
-function setupReports() {
-  document.getElementById("report-export")
-    .addEventListener("click", exportBusinessesCSV);
-}
-
-function renderReports() {
-  const businesses = getBusinesses();
-
-  const visited = businesses.filter(item =>
-    ["Visited", "Onboarded"].includes(item.status)
-  ).length;
-
-  const onboarded = businesses.filter(item =>
-    item.status === "Onboarded"
-  ).length;
-
-  document.getElementById("report-total").textContent =
-    businesses.length;
-
-  document.getElementById("report-visited").textContent =
-    visited;
-
-  document.getElementById("report-pending").textContent =
-    businesses.length - visited;
-
-  document.getElementById("report-onboarded").textContent =
-    onboarded;
-}
+})();
