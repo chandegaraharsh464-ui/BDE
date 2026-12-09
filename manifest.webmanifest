@@ -1,0 +1,12 @@
+{
+  "name": "BDE Route Planner",
+  "short_name": "BDE Planner",
+  "description": "Business visit and route planning application",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f3f6fc",
+  "theme_color": "#172554",
+  "icons": []
+}
