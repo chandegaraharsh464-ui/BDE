@@ -1,132 +1,115 @@
+
 # BDE Route Planner
 
-A personal Business Development Executive (BDE) route planning and business visit management application.
+A personal business visit and route planning app for BDE field work.
 
 ## Features
 
-### Dashboard
-- Total businesses
-- Completed visits
-- Follow-up businesses
-- Onboarded businesses
-- Daily visit progress
+- Import Excel workbooks.
+- Import businesses from all worksheets.
+- Organise businesses by area.
+- Select your starting point.
+- Generate an optimised visit route.
+- View numbered stops on a map.
+- Manually rearrange route stops.
+- Record visit results.
+- Maintain visit history.
+- View dashboard and reports.
+- Export CSV reports.
+- Create and restore JSON backups.
+- Basic offline app-shell caching.
 
-### Business Management
-- Add new businesses
-- Edit business information
-- Delete business records
-- Salon, Spa and Clinic categories
-- Contact details
-- City and area management
-- Business priority
-- Visit status
-- Follow-up dates
-- Visit notes
+## Project Files
 
-### Import and Export
-- Import Excel files
-- Import CSV files
-- Export business database
-- Duplicate detection
+Keep all files in the repository root:
 
-### Route Planner
-- Business location mapping
-- City and area filtering
-- Suggested visit sequence
-- Distance estimation
-- Google Maps navigation links
+- index.html
+- style.css
+- database.js
+- route.js
+- app.js
+- manifest.webmanifest
+- sw.js
+- README.md
 
-### Schedule
-- Daily visit schedule
-- Custom working hours
-- Custom visit duration
-- Visit completion tracking
+## GitHub Pages Setup
 
-### Reports
-- Total businesses
-- Completed visits
-- Pending visits
-- Onboarded businesses
-- CSV export
-
-## Technology
-
-- HTML5
-- CSS3
-- JavaScript
-- Leaflet
-- OpenStreetMap
-- LocalStorage
-- SheetJS
-
-## Installation
-
-1. Download or clone this repository.
-2. Open the project folder.
-3. Open `index.html` in a modern browser.
-4. Start adding businesses.
-
-Internet access is needed for the external map, Excel library and map tiles.
-
-## GitHub Deployment
-
-1. Create a GitHub repository named `bde-route-planner`.
-2. Upload all six project files.
-3. Open the repository Settings.
+1. Open your GitHub repository.
+2. Upload all project files to the root folder.
+3. Open Settings.
 4. Select Pages.
 5. Choose Deploy from a branch.
-6. Select the `main` branch and `/root` folder.
-7. Save the settings.
+6. Select the main branch and root folder.
+7. Save and wait for deployment.
 
-## Netlify Deployment
+Website:
 
-1. Log in to Netlify.
-2. Select Add new project.
-3. Choose Import an existing project.
-4. Connect your GitHub account.
-5. Select `bde-route-planner`.
-6. Keep the build command empty.
-7. Set the publish directory to `.`.
-8. Deploy the project.
+https://chandegaraharsh464-ui.github.io/BDE/
 
-## Data Storage
+## Demo Login
 
-This starter version stores data in the browser's LocalStorage.
+Username: admin
 
-- Data stays in the browser where it was entered.
-- Clearing browser data may erase records.
-- Export CSV backups regularly.
-- Data is not automatically synchronised across devices.
+Password: admin123
 
-## Route Accuracy
+Change or replace demo authentication before using this app for real business data.
 
-The initial route planner uses geographic straight-line distances to suggest a stop sequence.
+## Default Planning Settings
 
-It does not calculate:
-- Actual road distance
-- Live traffic
-- Accurate driving time
-- Turn-by-turn route optimisation
+- Start time: 11:00 AM
+- Working duration: 8 hours
+- Visit duration: 45 minutes
+- Default city: Surat
+- Route preference: Balanced
 
-These features require a road-routing service.
+## Excel Import
 
-## Future Development
+The app reads Excel workbooks and attempts to detect column headings.
 
-- User authentication
-- Cloud database
-- Cross-device synchronisation
-- Road-based route optimisation
-- Automatic address verification
-- Daily and weekly planning
-- Travel-time calculations
-- Expense tracking
-- PDF reports
-- Backup management
+Expected columns:
 
-## Project
+- Name
+- Address
+- Contact Number
+- Google Rating
+- Reviews
+- Hours
+- Google Maps Link
 
-BDE Route Planner
+Keep the business name and address columns clear for better importing and location matching.
 
-Version: 1.0.0
+## Important Limitations
 
-Personal BDE productivity project.
+This version uses browser local storage.
+
+- Data is stored in the current browser and device.
+- There is no cloud database or multi-device sync.
+- JSON backup is available; download backups regularly.
+- Basic offline access covers the app shell only.
+- Maps and online geocoding need internet access.
+- Public routing and geocoding services have usage limits.
+- Live traffic is not included.
+- WhatsApp reminders and push notifications are not implemented.
+- APK packaging is not included yet.
+
+## Security
+
+The demo login is not secure authentication. Do not store confidential business or customer information in this version.
+
+## Testing Checklist
+
+- [ ] Website opens without a 404 error.
+- [ ] All project files are in the repository root.
+- [ ] Demo login works.
+- [ ] Dashboard opens.
+- [ ] Excel workbook imports successfully.
+- [ ] All worksheets are imported.
+- [ ] Business names and addresses appear correctly.
+- [ ] Start point can be selected.
+- [ ] Route is generated.
+- [ ] Map displays route stops.
+- [ ] Manual stop rearrangement works.
+- [ ] Visit history saves.
+- [ ] CSV export works.
+- [ ] JSON backup and restore work.
+- [ ] Basic app shell opens offline after first online visit.
